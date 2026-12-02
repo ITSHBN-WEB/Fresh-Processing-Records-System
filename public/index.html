@@ -928,9 +928,14 @@ function printEntry(src) {
         <tr><td colspan="7" style="text-align:right;"><strong>Weight Discrepancy</strong></td><td><strong>${e.difference === 0 ? '-' : fmtQty(e.difference)}</strong></td></tr>
       </tbody></table>
     <div class="print-footer">
-      Material Doc: <strong>${esc([e.materialDocA, e.materialDocB].filter(Boolean).join(', '))}</strong><br/>
-      Weight discrepancy: <strong>${esc(e.difference === 0 ? '-' : (e.weightDiscrepancyDoc || ''))}</strong><br/>
-      Key in by: <strong>${esc(e.keyedInBy || '')}</strong> &nbsp;&nbsp; Date: <strong>${esc(fmtStamp(e.keyedInAt))}</strong>
+      ${(() => {
+        const f = (label, v, w) => `<span style="white-space:nowrap;">${label} <strong style="display:inline-block;min-width:${w}px;${v ? '' : 'border-bottom:1px solid #000;'}">${esc(v || '')}</strong></span>`;
+        const mat = [e.materialDocA, e.materialDocB].filter(Boolean).join(', ');
+        const wd = e.difference === 0 ? '-' : (e.weightDiscrepancyDoc || '');
+        return `<div style="margin-bottom:10px;">${f('Material Doc:', mat, 240)}</div>
+          <div style="margin-bottom:10px;">${f('Weight discrepancy:', wd, 200)}</div>
+          <div>${f('Key in by:', e.keyedInBy, 150)} &nbsp;&nbsp;&nbsp; ${f('Date:', e.keyedInAt ? fmtStamp(e.keyedInAt) : '', 150)}</div>`;
+      })()}
     </div>
     <div class="print-operation">
       <div class="op-title">Operation:</div>
