@@ -533,11 +533,12 @@ function statusPill(e) {
 /* ============================= CHICKEN: NEW ENTRY ============================= */
 function resetDraft() {
   STATE.draft = { id: genId(), staff:'', supervisor:'', basePlu:'', baseDescription:'', baseMaterial:'', baseQty:'', cutParts:[] };
+  saveDrafts();
 }
 async function pageChickenNew(_, token) {
   await loadItems();
   if (stale(token)) return;
-  if (!STATE.draft) resetDraft();
+  if (!STATE.draft) { STATE.draft = loadDraft('chicken'); if (!STATE.draft) resetDraft(); }
   renderNewEntry();
 }
 function renderNewEntry() {
@@ -549,7 +550,7 @@ function renderNewEntry() {
 
   document.getElementById('content').innerHTML = `
     <div class="page-head"><div><h1>New entry · Chicken cut parts</h1><p>Record the base product and each cut part it produced.</p></div>
-      <button class="btn btn-ghost btn-sm" onclick="clearDraft()">Clear form</button></div>
+      <span class="btn-row" style="gap:6px"><button class="btn btn-ghost btn-sm" onclick="refreshMasterData(true, true)">Refresh PLU list</button><button class="btn btn-ghost btn-sm" onclick="clearDraft()">Clear form</button></span></div>
 
     <div class="card">
       <div class="card-title"><span><span class="step">1</span>Staff and supervisor</span></div>
@@ -1080,7 +1081,12 @@ function onFruitPluInput(el) {
   let msg = '', cls = '';
   if (r.item) { if (r.scanned) msg = `Scanned label read as PLU ${r.plu}.`; }
   else if (r.isOutput) { msg = 'This is the Mixed Fruit BB product. It is entered in the Mixed Fruit BB step, not as an item.'; cls = 'warn'; }
-  else if (r.typed.length >= 5 && !FRUIT.some(i => i.plu.startsWith(r.plu))) { msg = `PLU ${r.plu} is not in the masterlist.`; cls = 'err'; }
+  else if (r.typed.length >= 5 && !FRUIT.some(i => i.plu.startsWith(r.plu))) {
+    msg = `PLU ${r.plu} is not in the masterlist.`; cls = 'err';
+    // The masterlist may have been updated on another computer: check once, keep what has been typed.
+    const partialScan = /^28\d*$/.test(r.typed) && r.typed.length < 18;
+    if (!partialScan && Date.now() - lastMasterRefresh > 1000) { el.dataset.checked = r.plu; refreshMasterData(true).then(changed => { if (changed && document.getElementById('fPlu') === el) onFruitPluInput(el); }); }
+  }
   const hint = document.getElementById('fPluHint'); hint.textContent = msg; hint.className = 'plu-hint ' + cls;
   const q = document.getElementById('fQty'), ea = r.item && r.item.uom === 'EA';
   if (q) { q.step = ea ? '1' : '0.01'; q.inputMode = ea ? 'numeric' : 'decimal'; }
@@ -1114,11 +1120,12 @@ function outputSelectHTML(id, selected, outputs, onchange, disabled) {
 function resetFruitDraft() {
   const outs = fruitOutputs();
   STATE.fruitDraft = { id: genId('f'), recordedBy: '', supervisor: '', items: [], continued: false, outputPlu: outs[0] ? outs[0].plu : '', outputQty: '' };
+  saveDrafts();
 }
 async function pageFruitNew(_, token) {
   await loadFruit();
   if (stale(token)) return;
-  if (!STATE.fruitDraft) resetFruitDraft();
+  if (!STATE.fruitDraft) { STATE.fruitDraft = loadDraft('fruit'); if (!STATE.fruitDraft) resetFruitDraft(); }
   renderFruitNew();
 }
 function renderFruitNew() {
@@ -1127,7 +1134,7 @@ function renderFruitNew() {
   const outReady = namesReady && d.continued && d.items.length > 0;
   document.getElementById('content').innerHTML = `
     <div class="page-head"><div><h1>New entry · Mixed fruit BB</h1><p>Add each fruit that goes into the mix, then enter the Mixed Fruit BB quantity.</p></div>
-      <button class="btn btn-ghost btn-sm" onclick="clearFruitDraft()">Clear form</button></div>
+      <span class="btn-row" style="gap:6px"><button class="btn btn-ghost btn-sm" onclick="refreshMasterData(true, true)">Refresh PLU list</button><button class="btn btn-ghost btn-sm" onclick="clearFruitDraft()">Clear form</button></span></div>
 
     <div class="card">
       <div class="card-title"><span><span class="step">1</span>Record by and supervisor</span></div>
@@ -1902,6 +1909,52 @@ async function saveAdjF() {
   } catch (err) { adminErr(err); return; }
   toast('Entry updated.', 'success'); refreshBadge(); location.hash = '#/admin/records';
 }
+
+/* ============================= DRAFTS + MASTERLIST REFRESH ============================= */
+// A half-finished New entry is kept in this browser, so a page refresh or a closed tab does not lose it.
+const DRAFT_KEYS = { chicken: 'fprs:draft:chicken', fruit: 'fprs:draft:fruit' };
+function saveDrafts() {
+  try {
+    if (STATE.draft) localStorage.setItem(DRAFT_KEYS.chicken, JSON.stringify({ savedAt: Date.now(), draft: STATE.draft }));
+    if (STATE.fruitDraft) localStorage.setItem(DRAFT_KEYS.fruit, JSON.stringify({ savedAt: Date.now(), draft: STATE.fruitDraft }));
+  } catch (e) { /* storage full or blocked: the draft just stays in memory */ }
+}
+function loadDraft(kind) {
+  try {
+    const o = JSON.parse(localStorage.getItem(DRAFT_KEYS[kind]) || 'null');
+    if (o && o.draft && Date.now() - o.savedAt < 48 * 3600 * 1000) return o.draft;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+['input', 'change', 'click'].forEach(ev => document.addEventListener(ev, () => setTimeout(saveDrafts, 0), true));
+
+// Reload the PLU lists from the database without touching what the user has typed.
+let lastMasterRefresh = 0, masterRefreshing = null;
+function refillSelect(id, list) {
+  const sel = document.getElementById(id); if (!sel) return;
+  const keep = sel.value;
+  sel.innerHTML = '<option value="">Select PLU…</option>' + list.map(i => `<option value="${esc(i.plu)}">${esc(i.plu)} – ${esc(i.description)}</option>`).join('');
+  sel.value = keep;
+}
+function refreshMasterData(force, announce) {
+  if (masterRefreshing) return masterRefreshing;
+  if (!force && Date.now() - lastMasterRefresh < 20000) return Promise.resolve(false);
+  const before = JSON.stringify([ITEMS, FRUIT]);
+  masterRefreshing = Promise.all([loadItems(), loadFruit()]).then(() => {
+    lastMasterRefresh = Date.now();
+    const changed = JSON.stringify([ITEMS, FRUIT]) !== before;
+    if (changed) {
+      refillSelect('basePluSelect', activeItems('base')); refillSelect('cutPluSelect', activeItems('cut')); refillSelect('itAddCutPluSelect', activeItems('cut'));
+      const f = document.getElementById('fPlu'); if (f && f.value) onFruitPluInput(f);
+    }
+    if (announce) toast(changed ? 'PLU list updated.' : 'PLU list is already up to date.', 'success');
+    return changed;
+  }).catch(() => { if (announce) toast('Could not refresh the PLU list. Check the connection.', 'error'); return false; })
+    .finally(() => { masterRefreshing = null; });
+  return masterRefreshing;
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshMasterData(false); });
+window.addEventListener('focus', () => refreshMasterData(false));
 
 /* ============================= START ============================= */
 renderNav();
