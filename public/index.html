@@ -225,6 +225,11 @@ a.ticket:hover{border-color:var(--primary);transform:translateY(-2px);}
   .op-col{flex:1;text-align:center;}
   .op-line{border-bottom:1px solid #333;height:1px;width:65%;margin:0 auto 8px;}
   .op-line-tall{margin-top:50px;}
+  .sig-row{display:flex;gap:18px;margin-top:70px;font-size:11.5px;line-height:1.35;page-break-inside:avoid;}
+  .sig-col{flex:1;min-width:0;}
+  .sig-line{border-top:1px solid #000;margin-bottom:7px;}
+  .sig-label{font-weight:700;text-transform:uppercase;letter-spacing:.2px;}
+  .sig-name{text-transform:uppercase;min-height:1.35em;}
 }
 
 /* ---------- mobile / PDA ---------- */
@@ -907,6 +912,16 @@ async function submitITEntry() {
 }
 
 /* ============================= PRINT ============================= */
+/* Signature layout: 3 signatures (Supervisor, Key in by, Review by).
+   Entries completed before this change keep the old 4-signature layout when re-printed. */
+const SIGNATURE_V3_FROM = Date.parse('2026-12-21T14:00:00+08:00');
+function useLegacySignatures(e) {
+  return e.status === 'completed' && e.keyedInAt && Number(e.keyedInAt) < SIGNATURE_V3_FROM;
+}
+function signatureBlock(e) {
+  const col = (label, name) => `<div class="sig-col"><div class="sig-line"></div><div class="sig-label">${label}</div><div class="sig-name">${esc(name || '')}</div></div>`;
+  return `<div class="sig-row">${col('Supervisor', e.supervisor)}${col('Key in by', e.keyedInBy)}${col('Review by', '')}</div>`;
+}
 function printEntry(src) {
   let e = src;
   // Unsubmitted entry: print what is currently typed in the form.
@@ -938,7 +953,7 @@ function printEntry(src) {
           <div>${f('Key in by:', e.keyedInBy, 150)} &nbsp;&nbsp;&nbsp; ${f('Date:', e.keyedInAt ? fmtStamp(e.keyedInAt) : '', 150)}</div>`;
       })()}
     </div>
-    <div class="print-operation">
+    ${useLegacySignatures(e) ? `    <div class="print-operation">
       <div class="op-title">Operation:</div>
       <div class="op-row">
         <div class="op-col"><div class="op-line"></div><div>Staff: <strong>${esc(e.staff)}</strong></div></div>
@@ -947,7 +962,7 @@ function printEntry(src) {
       <div class="op-row op-row-labels"><div class="op-col">Review by:</div><div class="op-col">Key in by:</div></div>
       <div class="op-row"><div class="op-col"><div class="op-line op-line-tall"></div></div>
         <div class="op-col"><div class="op-line op-line-tall"></div><div>Name: <strong>${esc(e.keyedInBy || '')}</strong></div></div></div>
-    </div>`;
+    </div>` : signatureBlock(e)}`;
   window.print();
 }
 
@@ -1239,7 +1254,7 @@ function printFruit(src) {
       ${[['Material Doc A:', e.materialDocA], ['Material Doc B:', e.materialDocB], ['Key in by:', e.keyedInBy], ['Date:', e.keyedInAt ? fmtStamp(e.keyedInAt) : '']].map(([l, v]) =>
         `<div style="display:flex;align-items:flex-end;gap:8px;"><span style="white-space:nowrap;">${l}</span><strong style="flex:1;min-height:1.3em;${v ? '' : 'border-bottom:1px solid #000;'}">${esc(v || '')}</strong></div>`).join('')}
     </div>
-    <div class="print-operation">
+    ${useLegacySignatures(e) ? `    <div class="print-operation">
       <div class="op-title">Operation:</div>
       <div class="op-row">
         <div class="op-col"><div class="op-line"></div><div>Record by: <strong>${esc(e.recordedBy)}</strong></div></div>
@@ -1248,7 +1263,7 @@ function printFruit(src) {
       <div class="op-row op-row-labels"><div class="op-col">Review by:</div><div class="op-col">Key in by:</div></div>
       <div class="op-row"><div class="op-col"><div class="op-line op-line-tall"></div></div>
         <div class="op-col"><div class="op-line op-line-tall"></div><div>Name: <strong>${esc(e.keyedInBy || '')}</strong></div></div></div>
-    </div>`;
+    </div>` : signatureBlock(e)}`;
   window.print();
 }
 function printFruitById(id) {
